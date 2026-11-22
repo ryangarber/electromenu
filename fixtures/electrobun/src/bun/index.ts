@@ -3,11 +3,8 @@ import Electrobun, {
 	BrowserWindow,
 	Updater,
 } from "electrobun/main";
-import {
-	createMenu,
-	type MenuMode,
-	standardMenu,
-} from "../../../../src/index.ts";
+import { createMenu } from "../../../../src/electrobun/main.ts";
+import { createFixtureMenu, macosMode } from "../../../shared/menu.ts";
 import type { FixtureRPC } from "../shared/rpc.ts";
 
 const DEV_SERVER_PORT = 5173;
@@ -45,79 +42,15 @@ const mainWindow = new BrowserWindow({
 	},
 });
 
-// Lets the fixture preview other modes on macOS: MENU_MODE=webview|both|none
-const macosMode = (process.env.MENU_MODE as MenuMode | undefined) ?? "native";
-let wordWrap = true;
-
-const fileItems = [
-	{ label: "&New Window", action: "new-window", accelerator: "CmdOrCtrl+N" },
-	{ label: "&Open…", action: "open", accelerator: "CmdOrCtrl+O" },
-	{
-		label: "Open &Recent",
-		submenu: [
-			{
-				label: "notes.md",
-				action: "open-recent",
-				data: { path: "~/notes.md" },
-			},
-			{
-				label: "todo.txt",
-				action: "open-recent",
-				data: { path: "~/todo.txt" },
-			},
-		],
-	},
-	{ type: "divider" as const },
-	{ label: "&Save", action: "save", accelerator: "CmdOrCtrl+S" },
-	{ label: "Save &As…", action: "save-as", accelerator: "CmdOrCtrl+Shift+S" },
-];
-
-const items = () =>
-	standardMenu({
-		appName: "electrobun-fixture",
-		version: "0.1.0",
-		file: fileItems,
-		view: [
-			{
-				label: "&Word Wrap",
-				action: "toggle-wrap",
-				checked: wordWrap,
-				accelerator: "Alt+Z",
-				// Only in the window's menu, even while macOS mirrors View.
-				macos: { mode: "webview" },
-			},
-			{ label: "Zoom &In", action: "zoom-in", accelerator: "CmdOrCtrl+Plus" },
-			{ label: "Zoom &Out", action: "zoom-out", accelerator: "CmdOrCtrl+-" },
-			{ label: "Developer Tools", action: "devtools", enabled: false },
-		],
-		menus: [
-			{
-				label: "&Debug",
-				submenu: [
-					// Only in the macOS menu bar, and nowhere on other OSes.
-					{
-						label: "Reload Menu",
-						action: "reload-menu",
-						macos: { mode: "native" },
-						win: { mode: "none" },
-						linux: { mode: "none" },
-					},
-					{ label: "Log State", action: "log-state" },
-				],
-			},
-		],
-	});
-
-const menu = createMenu(Electrobun, items(), { macos: { mode: macosMode } });
+const fixture = createFixtureMenu("electrobun-fixture");
+const menu = createMenu(Electrobun, fixture.items(), {
+	macos: { mode: macosMode },
+});
 menu.attach(mainWindow);
 
-menu.on("application-menu-clicked", (event) => {
-	const { action, data } = event.data;
-	console.log("menu clicked", action, data);
-	if (action === "toggle-wrap" || action === "reload-menu") {
-		if (action === "toggle-wrap") wordWrap = !wordWrap;
-		menu.setApplicationMenu(items());
-	}
+menu.on("click", ({ action, data, source }) => {
+	console.log("menu clicked", action, data, source);
+	if (fixture.handle(action)) menu.setApplicationMenu(fixture.items());
 	rpc.send.menuClicked({ action, data });
 });
 

@@ -1,16 +1,17 @@
 // @vitest-environment happy-dom
-import { createMenu } from "../core.ts";
-import "../menu.ts";
-import type { ApplicationMenuItemConfig } from "../shared/types.ts";
-import { MENU_STATE_MESSAGE } from "../shared/types.ts";
+import { createMenu } from "../core/menu.ts";
+import "./index.ts";
+import { MENU_CHANNEL_GLOBAL, MENU_STATE_MESSAGE } from "../shared/protocol.ts";
+import type { MenuItem } from "../shared/types.ts";
 import {
 	allWebview,
-	createFakeElectrobun,
-	createRPCPair,
+	createChannelPair,
+	createFakeHost,
+	createFakeView,
 } from "../test-utils.ts";
-import type { ElectrobunMenuElement, MenuSelectEvent } from "./element.ts";
+import type { ElectromenuBarElement, MenuSelectEvent } from "./element.ts";
 
-const items: ApplicationMenuItemConfig[] = [
+const items: MenuItem[] = [
 	{
 		label: "&File",
 		submenu: [
@@ -19,8 +20,8 @@ const items: ApplicationMenuItemConfig[] = [
 				label: "&Open Recent",
 				submenu: [{ label: "a.txt", action: "open", data: "a" }],
 			},
-			{ type: "divider" },
-			{ label: "Hidden", action: "hidden", hidden: true },
+			{ type: "separator" },
+			{ label: "Hidden", action: "hidden", visible: false },
 			{
 				label: "Disabled",
 				action: "disabled",
@@ -34,8 +35,8 @@ const items: ApplicationMenuItemConfig[] = [
 	{ label: "&Help", action: "help" },
 ];
 
-function mount(setup: (el: ElectrobunMenuElement) => void = () => {}) {
-	const el = document.createElement("electrobun-menu");
+function mount(setup: (el: ElectromenuBarElement) => void = () => {}) {
+	const el = document.createElement("electromenu-bar");
 	el.os = "win";
 	el.mode = "webview";
 	el.items = items;
@@ -45,17 +46,17 @@ function mount(setup: (el: ElectrobunMenuElement) => void = () => {}) {
 }
 
 // biome-ignore lint/style/noNonNullAssertion: tests
-const shadow = (el: ElectrobunMenuElement) => el.shadowRoot!;
-const barItems = (el: ElectrobunMenuElement) => [
+const shadow = (el: ElectromenuBarElement) => el.shadowRoot!;
+const barItems = (el: ElectromenuBarElement) => [
 	...shadow(el).querySelectorAll<HTMLElement>('[part~="bar-item"]'),
 ];
-const menus = (el: ElectrobunMenuElement) => [
+const menus = (el: ElectromenuBarElement) => [
 	...shadow(el).querySelectorAll<HTMLElement>('[part~="menu"]'),
 ];
 const menuItems = (menu: HTMLElement | undefined) => [
 	...(menu?.querySelectorAll<HTMLElement>('[part~="item"]') ?? []),
 ];
-const highlighted = (el: ElectrobunMenuElement) =>
+const highlighted = (el: ElectromenuBarElement) =>
 	[...shadow(el).querySelectorAll<HTMLElement>('[part~="highlighted"]')].map(
 		(node) => node.querySelector('[part="label"]')?.textContent,
 	);
@@ -85,7 +86,7 @@ function pointer(target: Element, type: string) {
 	);
 }
 
-function selections(el: ElectrobunMenuElement) {
+function selections(el: ElectromenuBarElement) {
 	const events: MenuSelectEvent[] = [];
 	el.addEventListener("menuselect", (event) => {
 		events.push(event);
@@ -98,7 +99,7 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
-describe("<electrobun-menu>", () => {
+describe("<electromenu-bar>", () => {
 	it("renders the bar in webview mode and hides itself otherwise", () => {
 		const el = mount();
 		expect(el.getAttribute("resolved-mode")).toBe("webview");
@@ -268,7 +269,7 @@ describe("<electrobun-menu>", () => {
 
 	it("publishes the height the bar takes in the page's layout", () => {
 		const root = document.documentElement.style;
-		const height = () => root.getPropertyValue("--electrobun-menu-height");
+		const height = () => root.getPropertyValue("--electromenu-bar-height");
 		const el = mount((menu) => {
 			menu.getBoundingClientRect = () => ({ height: 28 }) as DOMRect;
 		});
@@ -300,35 +301,85 @@ describe("<electrobun-menu>", () => {
 		);
 	});
 
-	it("syncs with createMenu over RPC and forwards clicks to the main process", () => {
-		const fake = createFakeElectrobun();
-		const menu = createMenu(fake.electrobun, items, allWebview);
-		const [main, view] = createRPCPair();
-		menu.attach(main);
+	it("syncs with createMenu over a channel and forwards clicks to the main process", () => {
+		const fake = createFakeHost("linux");
+		const menu = createMenu(fake.host, items, allWebview);
+		const [view, channel] = createFakeView();
+		menu.attach(view);
 		const clicked = vi.fn();
-		menu.on("application-menu-clicked", clicked);
+		menu.on("click", clicked);
 
-		const el = document.createElement("electrobun-menu");
-		expect(el.resolvedMode).toBe("webview");
-		el.rpc = view;
+		const el = document.createElement("electromenu-bar");
+		el.os = "macos";
+		el.mode = "none";
+		el.channel = channel;
 		expect(el.resolvedMode).toBe("none");
 		document.body.append(el);
+		// The main process decides the OS and mode once it has sent them.
+		expect(el.os).toBe("linux");
 		expect(el.resolvedMode).toBe("webview");
 		expect(barItems(el)).toHaveLength(3);
 
-		press("n", { ctrlKey: el.os !== "macos", metaKey: el.os === "macos" });
+		press("n", { ctrlKey: true });
 		expect(clicked).toHaveBeenCalledTimes(1);
-		expect(clicked.mock.calls[0]?.[0].data).toMatchObject({ action: "new" });
+		expect(clicked.mock.calls[0]?.[0]).toMatchObject({
+			action: "new",
+			source: "webview",
+		});
 
 		menu.setApplicationMenu([{ label: "Replaced", submenu: [] }]);
 		expect(barItems(el).map((node) => node.textContent)).toEqual(["Replaced"]);
+
+		el.channel = undefined;
+		expect(el.resolvedMode).toBe("none");
+	});
+
+	it("uses the channel Electron's preload exposes when none is set", () => {
+		const [main, view] = createChannelPair();
+		vi.stubGlobal(MENU_CHANNEL_GLOBAL, view);
+		try {
+			const el = mount();
+			expect(main.sent).toHaveLength(0);
+			expect(view.sent.map((entry) => entry.message)).toEqual([
+				"electromenu:ready",
+			]);
+			main.send(MENU_STATE_MESSAGE, {
+				version: 0,
+				os: "win",
+				mode: "webview",
+				items: [
+					{
+						type: "normal",
+						label: "Remote",
+						action: "remote",
+						enabled: true,
+						checked: false,
+						visible: true,
+					},
+				],
+			});
+			expect(barItems(el).map((node) => node.textContent)).toEqual(["Remote"]);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("calls an item's click without a main process", () => {
+		const click = vi.fn();
+		const el = mount((menu) => {
+			menu.items = [{ label: "Go", action: "go", data: 1, click }];
+		});
+		(barItems(el)[0] as HTMLElement).click();
+		expect(click).toHaveBeenCalledWith(
+			expect.objectContaining({ action: "go", data: 1, source: "webview" }),
+		);
 	});
 
 	it("leaves shortcuts owned by the native menu or the OS unregistered", () => {
-		const [main, view] = createRPCPair();
-		const el = document.createElement("electrobun-menu");
+		const [main, view] = createChannelPair();
+		const el = document.createElement("electromenu-bar");
 		el.os = "win";
-		el.rpc = view;
+		el.channel = view;
 		document.body.append(el);
 		const selected = selections(el);
 		main.send(MENU_STATE_MESSAGE, {
@@ -342,7 +393,7 @@ describe("<electrobun-menu>", () => {
 					action: "",
 					enabled: true,
 					checked: false,
-					hidden: false,
+					visible: true,
 					submenu: [
 						{
 							type: "normal",
@@ -350,7 +401,7 @@ describe("<electrobun-menu>", () => {
 							action: "new",
 							enabled: true,
 							checked: false,
-							hidden: false,
+							visible: true,
 							accelerator: "CmdOrCtrl+N",
 							nativeAccelerator: true,
 						},
@@ -360,7 +411,7 @@ describe("<electrobun-menu>", () => {
 							action: "save",
 							enabled: true,
 							checked: false,
-							hidden: false,
+							visible: true,
 							accelerator: "CmdOrCtrl+S",
 						},
 						{
@@ -369,7 +420,7 @@ describe("<electrobun-menu>", () => {
 							role: "quit",
 							enabled: true,
 							checked: false,
-							hidden: false,
+							visible: true,
 							accelerator: "Alt+F4",
 						},
 					],

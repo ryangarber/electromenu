@@ -1,6 +1,7 @@
 import { platform } from "node:os";
+import type { SupportedOS } from "../shared/types.ts";
 
-export const OS = (() => {
+export function currentOS(): SupportedOS {
 	switch (platform()) {
 		case "darwin":
 			return "macos";
@@ -11,4 +12,4 @@ export const OS = (() => {
 		default:
 			throw new Error(`Unsupported platform: ${platform()}`);
 	}
-})();
+}

@@ -1,15 +1,41 @@
 {
-	"name": "electrobun-menu",
+	"name": "electromenu",
 	"type": "module",
 	"version": "0.1.2",
+	"description": "Application menus for Electron and Electrobun, shown natively or in the webview, from one definition.",
+	"keywords": [
+		"electron",
+		"electrobun",
+		"menu",
+		"menubar",
+		"application-menu",
+		"custom-element"
+	],
 	"exports": {
 		".": {
-			"import": "./dist/index.mjs",
-			"types": "./dist/index.d.mts"
+			"types": "./dist/index.d.mts",
+			"import": "./dist/index.mjs"
 		},
-		"./menu": {
-			"import": "./dist/menu.mjs",
-			"types": "./dist/menu.d.mts"
+		"./electron": {
+			"types": "./dist/electron.d.mts",
+			"import": "./dist/electron.mjs"
+		},
+		"./electron/preload": {
+			"types": "./dist/electron-preload.d.mts",
+			"import": "./dist/electron-preload.mjs",
+			"require": "./dist/electron-preload.cjs"
+		},
+		"./electrobun": {
+			"types": "./dist/electrobun.d.mts",
+			"import": "./dist/electrobun.mjs"
+		},
+		"./electrobun/webview": {
+			"types": "./dist/electrobun-webview.d.mts",
+			"import": "./dist/electrobun-webview.mjs"
+		},
+		"./webview": {
+			"types": "./dist/webview.d.mts",
+			"import": "./dist/webview.mjs"
 		},
 		"./react": {
 			"types": "./dist/react.d.mts"
@@ -28,7 +54,11 @@
 		}
 	},
 	"sideEffects": [
-		"./dist/menu.mjs"
+		"./dist/webview.mjs",
+		"./dist/electron-preload.mjs",
+		"./dist/electron-preload.cjs",
+		"./src/webview/index.ts",
+		"./src/electron/preload.ts"
 	],
 	"main": "./dist/index.mjs",
 	"types": "./dist/index.d.mts",
@@ -48,15 +78,18 @@
 			"onFail": "download"
 		}
 	},
-	"packageManager": "pnpm@12.18.0",
+	"packageManager": "pnpm@12.29.0+sha512.deae9ae2928a517c74b622f46829a861265c024d8a26f0900d551a894f026951b8c3a8bfa09cccda152d354adae29fdea33667f67ad6b19c079450a5239a2871",
 	"peerDependencies": {
 		"@types/react": ">=19",
+		"electron": ">=28",
 		"preact": ">=11",
-		"solid-js": ">=1.8",
 		"svelte": ">=5",
 		"vue": ">=3.5"
 	},
 	"peerDependenciesMeta": {
+		"electron": {
+			"optional": true
+		},
 		"@types/react": {
 			"optional": true
 		},
@@ -74,24 +107,25 @@
 		}
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.6",
-		"@types/bun": "^1.4.4",
-		"@types/node": "^26.6.6",
-		"@types/react": "^19.3.0",
-		"concurrently": "^10.0.7",
-		"electrobun": "^2.0.6",
+		"@biomejs/biome": "^2.6.11",
+		"@solidjs/web": "^2.0.5",
+		"@types/bun": "^1.4.5",
+		"@types/node": "^26.6.12",
+		"@types/react": "^19.3.3",
+		"concurrently": "^10.1.0",
+		"electrobun": "^2.0.8",
+		"electron": "^45.7.0",
 		"happy-dom": "^21.0.4",
-		"knip": "^6.44.2",
-		"preact": "^11.2.0",
-		"solid-js": "^1.9.18",
-		"svelte": "^5.57.3",
-		"tsdown": "^0.23.7",
-		"typescript": "7.1.0-beta",
-		"vitest": "^5.1.0",
-		"vue": "^3.5.45"
+		"knip": "^6.56.0",
+		"preact": "^11.3.0",
+		"svelte": "^5.61.0",
+		"tsdown": "^0.23.10",
+		"typescript": "7.1.1-rc",
+		"vitest": "^5.1.2",
+		"vue": "^3.5.47"
 	},
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/ryangarber/electrobun-menu.git"
+		"url": "https://github.com/ryangarber/electromenu.git"
 	}
 }

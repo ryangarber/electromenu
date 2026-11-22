@@ -7,20 +7,33 @@ const baseConfig = {
 	target: "es2024",
 	fixedExtension: true,
 	deps: {
-		neverBundle: /^(electrobun|react|preact|solid-js|svelte|vue)(\/.*)?$/,
+		neverBundle:
+			/^(electron|electrobun|react|preact|@solidjs\/web|svelte|vue)(\/.*)?$/,
 	},
 } satisfies UserConfig;
 
 export default defineConfig([
 	{
 		...baseConfig,
-		entry: ["src/index.ts"],
+		entry: {
+			index: "src/index.ts",
+			electron: "src/electron/main.ts",
+			electrobun: "src/electrobun/main.ts",
+		},
+		platform: "node",
+	},
+	{
+		...baseConfig,
+		// Sandboxed preloads can't load ES modules, so this one is also CommonJS.
+		entry: { "electron-preload": "src/electron/preload.ts" },
+		format: ["esm", "cjs"],
 		platform: "node",
 	},
 	{
 		...baseConfig,
 		entry: {
-			menu: "src/menu.ts",
+			webview: "src/webview/index.ts",
+			"electrobun-webview": "src/electrobun/webview.ts",
 			react: "src/frameworks/react.ts",
 			preact: "src/frameworks/preact.ts",
 			solid: "src/frameworks/solid.ts",

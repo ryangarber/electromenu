@@ -1,28 +1,25 @@
 import type { DetailedHTMLProps, HTMLAttributes } from "react";
-import type { ElectrobunMenuElement } from "../menu/element.ts";
-import type { ElectrobunMenuEventProps, ElectrobunMenuProps } from "./props.ts";
+import type { ElectromenuBarElement } from "../webview/element.ts";
+import type {
+	ElectromenuBarEventProps,
+	ElectromenuBarProps,
+} from "../webview/props.ts";
 
-export type {
-	ElectrobunMenuEventProps,
-	ElectrobunMenuEvents,
-	ElectrobunMenuProps,
-} from "./props.ts";
-
-/** React 19 sets known properties (like `items` and `rpc`) on custom elements directly. */
-export type ElectrobunMenuReactProps = Omit<
+/** React 19 sets known properties (like `items` and `channel`) on custom elements directly. */
+export type ElectromenuBarPropsReact = Omit<
 	DetailedHTMLProps<
-		HTMLAttributes<ElectrobunMenuElement>,
-		ElectrobunMenuElement
+		HTMLAttributes<ElectromenuBarElement>,
+		ElectromenuBarElement
 	>,
-	keyof ElectrobunMenuProps
+	keyof ElectromenuBarProps
 > &
-	ElectrobunMenuProps &
-	ElectrobunMenuEventProps;
+	ElectromenuBarProps &
+	ElectromenuBarEventProps;
 
 declare module "react" {
 	namespace JSX {
 		interface IntrinsicElements {
-			"electrobun-menu": ElectrobunMenuReactProps;
+			"electromenu-bar": ElectromenuBarPropsReact;
 		}
 	}
 }

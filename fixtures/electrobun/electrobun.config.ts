@@ -4,7 +4,7 @@ import workspace from "../../package.json";
 export default {
 	app: {
 		name: "electrobun-fixture",
-		identifier: "dev.electrobun-menu.electrobun-fixture",
+		identifier: "dev.electromenu.electrobun",
 		version: workspace.version,
 	},
 	build: {

@@ -1,17 +1,16 @@
+import { placeItems } from "../shared/placement.ts";
+import type { MenuItem } from "../shared/types.ts";
 import { standardMenu } from "./preset.ts";
-import { placeItems } from "./shared/placement.ts";
-import type { ApplicationMenuItemConfig } from "./shared/types.ts";
 
-const labels = (items: readonly ApplicationMenuItemConfig[]): unknown[] =>
+const labels = (items: readonly MenuItem[]): unknown[] =>
 	items.map((item) => {
-		if (!("label" in item || "role" in item)) return "-";
-		const name =
-			("label" in item && item.label) || ("role" in item && item.role);
+		if (item.type === "separator") return "-";
+		const name = item.label || item.role;
 		return item.submenu ? [name, labels(item.submenu)] : name;
 	});
 
-const top = (items: readonly ApplicationMenuItemConfig[]) =>
-	items.map((item) => ("label" in item ? item.label : "-"));
+const top = (items: readonly MenuItem[]) =>
+	items.map((item) => (item.type === "separator" ? "-" : item.label));
 
 const save = { label: "&Save", action: "save", accelerator: "CmdOrCtrl+S" };
 
@@ -54,6 +53,7 @@ describe("standardMenu", () => {
 			["View", ["Enter Full Screen"]],
 			["Window", ["minimize", "zoom", "-", "bringAllToFront"]],
 		]);
+		expect(menu.at(-1)).toMatchObject({ role: "windowMenu" });
 	});
 
 	it("lays out Windows and Linux menus with Exit, About and their shortcuts", () => {
@@ -62,22 +62,18 @@ describe("standardMenu", () => {
 		expect(win[0]).toMatchObject({
 			submenu: [
 				save,
-				{ type: "divider" },
+				{ type: "separator" },
 				{ role: "close" },
-				{ type: "divider" },
+				{ type: "separator" },
 				{ role: "quit", label: "E&xit", accelerator: "Alt+F4" },
 			],
 		});
 		expect(win[1]).toMatchObject({
-			submenu: expect.arrayContaining([
-				{ role: "redo", label: "&Redo", accelerator: "CmdOrCtrl+Y" },
-			]),
+			submenu: expect.arrayContaining([{ role: "redo", label: "&Redo" }]),
 		});
 		const linux = standardMenu()({ os: "linux", mode: "webview" });
 		expect(linux[0]).toMatchObject({
-			submenu: expect.arrayContaining([
-				{ role: "quit", label: "&Quit", accelerator: "CmdOrCtrl+Q" },
-			]),
+			submenu: expect.arrayContaining([{ role: "quit", label: "&Quit" }]),
 		});
 	});
 

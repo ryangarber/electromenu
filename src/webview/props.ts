@@ -1,28 +1,28 @@
+import type { MenuChannel } from "../shared/protocol.ts";
+import type {
+	MenuConfig,
+	MenuItem,
+	MenuMode,
+	MenuRole,
+	SupportedOS,
+} from "../shared/types.ts";
 import type {
 	AltKeyBehavior,
-	ElectrobunMenuElement,
+	ElectromenuBarElement,
 	MenuCloseEvent,
 	MenuModeChangeEvent,
 	MenuOpenEvent,
 	MenuSelectEvent,
 	WebviewRoleHandler,
-} from "../menu/element.ts";
-import type {
-	ApplicationMenuItemConfig,
-	MenuConfig,
-	MenuMode,
-	MenuRole,
-	MenuRPC,
-	SupportedOS,
-} from "../shared/types.ts";
+} from "./element.ts";
 
-/** Properties and attributes shared by every renderer's `<electrobun-menu>` typings. */
-export type ElectrobunMenuProps = {
-	items?: ApplicationMenuItemConfig[];
+/** Properties and attributes shared by every renderer's `<electromenu-bar>` typings. */
+export type ElectromenuBarProps = {
+	items?: MenuItem[];
 	config?: Partial<MenuConfig>;
 	mode?: MenuMode;
 	os?: SupportedOS;
-	rpc?: MenuRPC;
+	channel?: MenuChannel;
 	autohide?: boolean;
 	"alt-key"?: AltKeyBehavior;
 	altKey?: AltKeyBehavior;
@@ -31,7 +31,7 @@ export type ElectrobunMenuProps = {
 	roleHandlers?: Partial<Record<MenuRole, WebviewRoleHandler>>;
 };
 
-export type ElectrobunMenuEvents = {
+export type ElectromenuBarEvents = {
 	menuselect: MenuSelectEvent;
 	menuopen: MenuOpenEvent;
 	menuclose: MenuCloseEvent;
@@ -39,8 +39,8 @@ export type ElectrobunMenuEvents = {
 };
 
 /** `onmenuselect`-style handler props, as React 19, Preact and Svelte 5 expect. */
-export type ElectrobunMenuEventProps = {
-	[K in keyof ElectrobunMenuEvents as `on${K}`]?: (
-		event: ElectrobunMenuEvents[K] & { currentTarget: ElectrobunMenuElement },
+export type ElectromenuBarEventProps = {
+	[K in keyof ElectromenuBarEvents as `on${K}`]?: (
+		event: ElectromenuBarEvents[K] & { currentTarget: ElectromenuBarElement },
 	) => void;
 };

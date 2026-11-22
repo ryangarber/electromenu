@@ -1,6 +1,6 @@
 import type {
-	ApplicationMenuItemConfig,
-	NormalMenuItemConfig,
+	MenuItem,
+	NormalMenuItem,
 	SerializedMenuItem,
 	SupportedOS,
 } from "./types.ts";
@@ -15,11 +15,18 @@ const roleLabels: Record<string, string> = {
 	zoom: "Zoom",
 	close: "Close",
 	bringAllToFront: "Bring All To Front",
-	cycleThroughWindows: "Cycle Through Windows",
 	enterFullScreen: "Enter Full Screen",
 	exitFullScreen: "Exit Full Screen",
 	toggleFullScreen: "Toggle Full Screen",
+	reload: "Reload",
+	forceReload: "Force Reload",
+	toggleDevTools: "Toggle Developer Tools",
+	resetZoom: "Actual Size",
+	zoomIn: "Zoom In",
+	zoomOut: "Zoom Out",
 	appMenu: "App",
+	windowMenu: "Window",
+	helpMenu: "Help",
 	undo: "Undo",
 	redo: "Redo",
 	cut: "Cut",
@@ -30,12 +37,27 @@ const roleLabels: Record<string, string> = {
 	selectAll: "Select All",
 	startSpeaking: "Start Speaking",
 	stopSpeaking: "Stop Speaking",
-	showHelp: "Show Help",
 };
+
+/** Electron's names for roles Electrobun spells differently. */
+const roleAliases: Record<string, string> = {
+	unhide: "showAll",
+	front: "bringAllToFront",
+	togglefullscreen: "toggleFullScreen",
+	window: "windowMenu",
+	help: "helpMenu",
+};
+
+export function canonicalRole(role: string): string {
+	return roleAliases[role] ?? role;
+}
+
+/** Roles that only name a submenu, so they're never performed. */
+export const submenuRoles = new Set(["appMenu", "windowMenu", "helpMenu"]);
 
 const lowercaseWords = new Set(["and", "to", "of", "by", "in", "with"]);
 
-/** Same labels Electrobun's `roleLabelMap` produces for a role without a label. */
+/** The label shown for a role without one, as Electrobun's `roleLabelMap` gives it. */
 export function roleLabel(role: string): string {
 	const known = roleLabels[role];
 	if (known) return known;
@@ -64,11 +86,23 @@ export const webviewRoles = new Set([
 	"stopSpeaking",
 ]);
 
-/** Display-only shortcuts native menus attach to edit roles. */
+/** Edit roles whose default shortcuts the browser already handles. */
+export const editRoles = new Set([
+	"undo",
+	"redo",
+	"cut",
+	"copy",
+	"paste",
+	"pasteAndMatchStyle",
+	"selectAll",
+]);
+
+/** The shortcut a role gets when it doesn't set one, as in Electron. */
 export function defaultRoleAccelerator(
 	role: string,
 	os: SupportedOS,
 ): string | undefined {
+	const mac = os === "macos";
 	switch (role) {
 		case "undo":
 			return "CmdOrCtrl+Z";
@@ -81,18 +115,42 @@ export function defaultRoleAccelerator(
 		case "paste":
 			return "CmdOrCtrl+V";
 		case "pasteAndMatchStyle":
-			return os === "macos" ? "CmdOrCtrl+Alt+Shift+V" : "CmdOrCtrl+Shift+V";
+			return mac ? "CmdOrCtrl+Alt+Shift+V" : "CmdOrCtrl+Shift+V";
 		case "selectAll":
 			return "CmdOrCtrl+A";
+		case "close":
+			return "CmdOrCtrl+W";
+		case "minimize":
+			return "CmdOrCtrl+M";
+		case "quit":
+			return os === "win" ? undefined : "CmdOrCtrl+Q";
+		case "hide":
+			return mac ? "CmdOrCtrl+H" : undefined;
+		case "hideOthers":
+			return mac ? "CmdOrCtrl+Alt+H" : undefined;
+		case "toggleFullScreen":
+			return mac ? "Ctrl+Cmd+F" : "F11";
+		case "reload":
+			return "CmdOrCtrl+R";
+		case "forceReload":
+			return "CmdOrCtrl+Shift+R";
+		case "toggleDevTools":
+			return mac ? "Alt+Cmd+I" : "Ctrl+Shift+I";
+		case "resetZoom":
+			return "CmdOrCtrl+0";
+		case "zoomIn":
+			return "CmdOrCtrl+Plus";
+		case "zoomOut":
+			return "CmdOrCtrl+-";
 		default:
 			return undefined;
 	}
 }
 
-export function isDivider(
-	item: ApplicationMenuItemConfig | SerializedMenuItem,
-): item is { type: "divider" | "separator" } {
-	return item.type === "divider" || item.type === "separator";
+export function isSeparator(
+	item: MenuItem | SerializedMenuItem,
+): item is { type: "separator" } {
+	return item.type === "separator";
 }
 
 /** `&File` marks F as the access key; `&&` is a literal ampersand. */
@@ -120,45 +178,66 @@ export function stripMnemonics(label: string): string {
 	return parseMnemonic(label).text;
 }
 
-/** Drops dividers at either end of a menu and collapses repeated ones. */
-export function tidyDividers<T extends ApplicationMenuItemConfig>(
-	items: readonly T[],
-): T[] {
+/** Drops separators at either end of a menu and collapses repeated ones. */
+export function tidySeparators<T extends MenuItem>(items: readonly T[]): T[] {
 	const result: T[] = [];
 	for (const item of items) {
-		if (isDivider(item) && (!result.length || isDivider(result.at(-1) as T)))
+		if (
+			isSeparator(item) &&
+			(!result.length || isSeparator(result.at(-1) as T))
+		)
 			continue;
 		result.push(item);
 	}
-	while (result.length && isDivider(result.at(-1) as T)) result.pop();
+	while (result.length && isSeparator(result.at(-1) as T)) result.pop();
 	return result;
 }
 
-export function hasItems(items: readonly ApplicationMenuItemConfig[]): boolean {
-	return items.some((item) => !isDivider(item));
+export function hasItems(items: readonly MenuItem[]): boolean {
+	return items.some((item) => !isSeparator(item));
 }
 
-export function itemRole(item: NormalMenuItemConfig): string | undefined {
-	return "role" in item && item.role ? item.role : undefined;
+export function itemRole(item: NormalMenuItem): string | undefined {
+	return item.role ? canonicalRole(item.role) : undefined;
 }
 
-export function itemAction(item: NormalMenuItemConfig): string | undefined {
-	return "action" in item && item.action ? item.action : undefined;
+export function itemAction(item: NormalMenuItem): string | undefined {
+	return item.role ? undefined : item.action || undefined;
+}
+
+/** Whether the item shows a check mark column. */
+export function isCheckable(item: NormalMenuItem): boolean {
+	return (
+		item.type === "checkbox" ||
+		item.type === "radio" ||
+		item.checked !== undefined
+	);
+}
+
+export function itemAccelerator(
+	item: NormalMenuItem,
+	os: SupportedOS,
+): string | undefined {
+	const role = itemRole(item);
+	return (
+		item.accelerator ||
+		(role && !item.submenu ? defaultRoleAccelerator(role, os) : undefined)
+	);
 }
 
 /**
- * Normalizes items like Electrobun's `menuConfigWithDefaults`, dropping `data`.
- * Accelerators of items matching `nativeAccelerator` are marked as handled by
- * the native menu.
+ * Items as sent to webviews, without `data` or `click`. Accelerators of
+ * items matching `nativeAccelerator` are marked as handled by the native menu.
  */
 export function serializeMenu(
-	items: readonly ApplicationMenuItemConfig[],
-	nativeAccelerator?: (item: ApplicationMenuItemConfig) => boolean,
+	items: readonly MenuItem[],
+	os: SupportedOS,
+	nativeAccelerator?: (item: MenuItem) => boolean,
 ): SerializedMenuItem[] {
 	return items.map((item): SerializedMenuItem => {
-		if (isDivider(item)) return { type: "divider" };
+		if (isSeparator(item)) return { type: "separator" };
 		const role = itemRole(item);
-		const accelerator = item.accelerator || undefined;
+		const accelerator = itemAccelerator(item, os);
 		return {
 			type: "normal",
 			label: item.label || (role ? roleLabel(role) : ""),
@@ -166,27 +245,28 @@ export function serializeMenu(
 			tooltip: item.tooltip || undefined,
 			enabled: item.enabled !== false,
 			checked: Boolean(item.checked),
-			hidden: Boolean(item.hidden),
+			visible: item.visible !== false,
 			accelerator,
 			...(accelerator && nativeAccelerator?.(item)
 				? { nativeAccelerator: true }
 				: {}),
 			...(item.submenu
-				? { submenu: serializeMenu(item.submenu, nativeAccelerator) }
+				? { submenu: serializeMenu(item.submenu, os, nativeAccelerator) }
 				: {}),
 		};
 	});
 }
 
-export function itemAtPath<
-	T extends ApplicationMenuItemConfig | SerializedMenuItem,
->(items: readonly T[], path: readonly number[]): T | undefined {
+export function itemAtPath<T extends MenuItem | SerializedMenuItem>(
+	items: readonly T[],
+	path: readonly number[],
+): T | undefined {
 	let level: readonly T[] | undefined = items;
 	let item: T | undefined;
 	for (const index of path) {
 		if (!level) return undefined;
 		item = level[index];
-		if (!item || isDivider(item)) return undefined;
+		if (!item || isSeparator(item)) return undefined;
 		level = (item as { submenu?: T[] }).submenu;
 	}
 	return item;

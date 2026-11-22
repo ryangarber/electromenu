@@ -1,12 +1,13 @@
 import type { HTMLAttributes } from "vue";
-import type { ElectrobunMenuElement } from "../menu/element.ts";
-import type { ElectrobunMenuEvents, ElectrobunMenuProps } from "./props.ts";
-
-export type { ElectrobunMenuEvents, ElectrobunMenuProps } from "./props.ts";
+import type { ElectromenuBarElement } from "../webview/element.ts";
+import type {
+	ElectromenuBarEvents,
+	ElectromenuBarProps,
+} from "../webview/props.ts";
 
 type VueEventProps = {
-	[K in keyof ElectrobunMenuEvents as `on${Capitalize<K>}`]?: (
-		event: ElectrobunMenuEvents[K],
+	[K in keyof ElectromenuBarEvents as `on${Capitalize<K>}`]?: (
+		event: ElectromenuBarEvents[K],
 	) => void;
 };
 
@@ -14,17 +15,17 @@ type VueEventProps = {
  * Vue sets props that exist on the element as properties. Register the tag
  * with `compilerOptions.isCustomElement` and listen with `@menuselect`.
  */
-export type ElectrobunMenuVueProps = Omit<
+export type ElectromenuBarPropsVue = Omit<
 	HTMLAttributes,
-	keyof ElectrobunMenuProps
+	keyof ElectromenuBarProps
 > &
-	ElectrobunMenuProps &
+	ElectromenuBarProps &
 	VueEventProps;
 
 declare module "vue" {
 	interface GlobalComponents {
-		"electrobun-menu": new () => ElectrobunMenuElement & {
-			$props: ElectrobunMenuVueProps;
+		"electromenu-bar": new () => ElectromenuBarElement & {
+			$props: ElectromenuBarPropsVue;
 		};
 	}
 }

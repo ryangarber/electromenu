@@ -1,14 +1,20 @@
-import type { ApplicationMenuItemConfig, UntypedRPC } from "./shared/types.ts";
-import type { ElectrobunLike, WindowLike } from "./types.ts";
+import type {
+	AboutOptions,
+	MenuHost,
+	MenuWindowControls,
+} from "./core/host.ts";
+import type { NativeMenuItem } from "./core/native.ts";
+import type { MenuChannel } from "./shared/protocol.ts";
+import type { SupportedOS } from "./shared/types.ts";
 
 type Listener = (payload: unknown) => void;
 
-export type FakeRPC = UntypedRPC & {
+export type FakeEndpoint = MenuChannel & {
 	sent: { message: string; payload: unknown }[];
 };
 
-/** Two connected RPC endpoints that deliver JSON copies synchronously, like Electrobun's transport. */
-export function createRPCPair(): [FakeRPC, FakeRPC] {
+/** Two connected channel ends that deliver JSON copies synchronously, like IPC. */
+export function createChannelPair(): [FakeEndpoint, FakeEndpoint] {
 	const create = () => {
 		const listeners = new Map<string, Set<Listener>>();
 		const endpoint = {
@@ -21,17 +27,17 @@ export function createRPCPair(): [FakeRPC, FakeRPC] {
 					listener(JSON.parse(JSON.stringify(payload ?? null)));
 				}
 			},
-			send(message: string, payload?: unknown) {
+			send(message: string, payload: unknown) {
 				endpoint.sent.push({ message, payload });
 				endpoint.peer?.deliver(message, payload);
 			},
-			addMessageListener(message: string, listener: Listener) {
+			on(message: string, listener: Listener) {
 				const set = listeners.get(message) ?? new Set();
 				set.add(listener);
 				listeners.set(message, set);
-			},
-			removeMessageListener(message: string, listener: Listener) {
-				listeners.get(message)?.delete(listener);
+				return () => {
+					set.delete(listener);
+				};
 			},
 		};
 		return endpoint;
@@ -43,14 +49,17 @@ export function createRPCPair(): [FakeRPC, FakeRPC] {
 	return [main, view];
 }
 
-export function createFakeWindow() {
+export function createFakeWindow(id = 1) {
 	const state = {
 		maximized: false,
 		fullScreen: false,
 		closed: false,
 		minimized: false,
+		zoomLevel: 0,
+		reloads: [] as boolean[],
+		devTools: 0,
 	};
-	const window: WindowLike = {
+	const controls: Required<MenuWindowControls> = {
 		close: () => {
 			state.closed = true;
 		},
@@ -69,67 +78,131 @@ export function createFakeWindow() {
 			state.fullScreen = value;
 		},
 		isFullScreen: () => state.fullScreen,
+		reload: (ignoreCache) => {
+			state.reloads.push(ignoreCache);
+		},
+		toggleDevTools: () => {
+			state.devTools++;
+		},
+		getZoomLevel: () => state.zoomLevel,
+		setZoomLevel: (level) => {
+			state.zoomLevel = level;
+		},
 	};
-	return { window, state };
+	return { id, controls, state };
 }
 
-export function createFakeElectrobun() {
-	const nativeMenus: ApplicationMenuItemConfig[][] = [];
-	const nativeHandlers: ((event: unknown) => void)[] = [];
-	const windows = new Map<number, WindowLike>();
-	const windowEvents = new Map<string, Set<(event: unknown) => void>>();
-	const messageBoxes: unknown[] = [];
-	let quits = 0;
-	const electrobun: ElectrobunLike = {
-		ApplicationMenu: {
-			setApplicationMenu: (menu) => {
-				nativeMenus.push(menu);
-			},
-			on: (_name, handler) => {
-				nativeHandlers.push(handler);
-			},
-		},
-		BrowserWindow: { getById: (id) => windows.get(id) },
-		Utils: {
-			quit: () => {
-				quits++;
-			},
-			showMessageBox: (options) => {
-				messageBoxes.push(options);
-			},
-		},
-		events: {
-			on: (name, handler) => {
-				const set = windowEvents.get(name) ?? new Set();
-				set.add(handler);
-				windowEvents.set(name, set);
-			},
-			off: (name, handler) => {
-				windowEvents.get(name)?.delete(handler);
-			},
+export type FakeWindow = ReturnType<typeof createFakeWindow>;
+
+/** A webview as the fake host sees it: the main end of a channel, in a window. */
+export type FakeView = {
+	endpoint: FakeEndpoint;
+	window?: FakeWindow;
+	closers: Set<() => void>;
+	close(): void;
+};
+
+/** Returns the view to attach and the end its `<electromenu-bar>` uses. */
+export function createFakeView(window?: FakeWindow): [FakeView, FakeEndpoint] {
+	const [main, view] = createChannelPair();
+	const closers = new Set<() => void>();
+	const fake: FakeView = {
+		endpoint: main,
+		window,
+		closers,
+		close: () => {
+			for (const listener of [...closers]) listener();
 		},
 	};
+	return [fake, view];
+}
+
+const editRoles = ["undo", "redo", "cut", "copy", "paste", "selectAll"];
+
+const fakeMacRoles = new Set([
+	...editRoles,
+	"about",
+	"quit",
+	"hide",
+	"hideOthers",
+	"showAll",
+	"minimize",
+	"zoom",
+	"close",
+	"bringAllToFront",
+	"toggleFullScreen",
+]);
+
+const fakeOtherRoles = new Set(editRoles);
+
+/** A host that records what the menu asks of the runtime. */
+export function createFakeHost(os: SupportedOS = "win") {
+	const nativeMenus: NativeMenuItem[][] = [];
+	const abouts: AboutOptions[] = [];
+	let onClick: ((id: number, window?: FakeWindow) => void) | undefined;
+	let quits = 0;
+	let disposed = false;
+	const state = { focused: undefined as FakeWindow | undefined };
+	const host = {
+		os,
+		nativeRoles: (os) => (os === "macos" ? fakeMacRoles : fakeOtherRoles),
+		setNativeMenu(items, context) {
+			nativeMenus.push(items);
+			onClick = context.onClick;
+		},
+		focusedWindow: () => state.focused,
+		controls: (window) => window.controls,
+		quit: () => {
+			quits++;
+		},
+		showAbout: (options) => {
+			abouts.push(options);
+		},
+		connect: (view) => ({
+			key: view.endpoint,
+			send: (message, payload) => view.endpoint.send(message, payload),
+			on: (message, listener) =>
+				view.endpoint.on(message, (payload) => listener(payload, view.window)),
+			onClose: (listener) => {
+				view.closers.add(listener);
+				return () => view.closers.delete(listener);
+			},
+		}),
+		dispose: () => {
+			disposed = true;
+		},
+	} satisfies MenuHost<FakeWindow, FakeView>;
 	return {
-		electrobun,
+		host,
 		nativeMenus,
-		windows,
-		messageBoxes,
+		abouts,
+		get focused() {
+			return state.focused;
+		},
+		set focused(window: FakeWindow | undefined) {
+			state.focused = window;
+		},
 		get quits() {
 			return quits;
 		},
-		/** Emits Electrobun's global window `focus` or `blur` event. */
-		windowEvent(name: "focus" | "blur", id: number) {
-			for (const handler of windowEvents.get(name) ?? []) {
-				handler({ name, data: { id } });
-			}
+		get disposed() {
+			return disposed;
 		},
-		clickNative(action: string, data?: unknown) {
-			for (const handler of nativeHandlers) {
-				handler({
-					name: "application-menu-clicked",
-					data: { id: 0, action, data },
-				});
-			}
+		/** Clicks the native item labeled `label`, searching every submenu. */
+		clickNative(label: string, window?: FakeWindow) {
+			const find = (items: NativeMenuItem[]): NativeMenuItem | undefined => {
+				for (const item of items) {
+					if (item.type === "separator") continue;
+					if (item.label === label && !item.submenu) return item;
+					const found = item.submenu && find(item.submenu);
+					if (found) return found;
+				}
+				return undefined;
+			};
+			const item = find(nativeMenus.at(-1) ?? []);
+			if (item?.type !== "normal" || item.id === undefined)
+				throw new Error(`no clickable native item "${label}"`);
+			onClick?.(item.id, window);
 		},
 	};
 }

@@ -1,53 +1,49 @@
-import type { MenuTemplate } from "./core.ts";
-import {
-	defaultRoleAccelerator,
-	hasItems,
-	tidyDividers,
-} from "./shared/roles.ts";
+import { hasItems, tidySeparators } from "../shared/roles.ts";
 import type {
-	ApplicationMenuItemConfig,
+	MenuItem,
 	MenuItemPlacement,
 	MenuMode,
-	SupportedOS,
-} from "./shared/types.ts";
+	MenuRole,
+} from "../shared/types.ts";
+import type { MenuTemplate } from "./menu.ts";
 
-type Items = ApplicationMenuItemConfig[];
+type Items<W = unknown> = MenuItem<W>[];
 
 /**
  * Items to add to a standard menu: an array, or an object that also sets
  * where they go relative to the standard items and where the whole menu is
  * shown on each OS. `false` drops the standard menu.
  */
-export type MenuSlot =
-	| Items
-	| (MenuItemPlacement & { items?: Items; position?: "start" | "end" })
+export type MenuSlot<W = unknown> =
+	| Items<W>
+	| (MenuItemPlacement & { items?: Items<W>; position?: "start" | "end" })
 	| false;
 
-export type StandardMenuOptions = {
+export type StandardMenuOptions<W = unknown> = {
 	/** Used in the About, Hide and Quit labels. */
 	appName?: string;
 	/** Shown by the built-in About dialog on Windows and Linux. */
 	version?: string;
 	/** macOS app menu; on Windows and Linux these go in File, above Exit. */
-	app?: MenuSlot;
-	file?: MenuSlot;
-	edit?: MenuSlot;
-	view?: MenuSlot;
+	app?: MenuSlot<W>;
+	file?: MenuSlot<W>;
+	edit?: MenuSlot<W>;
+	view?: MenuSlot<W>;
 	/** Only macOS has a standard Window menu; elsewhere it's shown when given items. */
-	window?: MenuSlot;
-	help?: MenuSlot;
+	window?: MenuSlot<W>;
+	help?: MenuSlot<W>;
 	/** Extra top-level menus, placed after View. */
-	menus?: Items;
+	menus?: Items<W>;
 };
 
-const divider = { type: "divider" } as const;
+const separator = { type: "separator" } as const;
 
 type Slot = MenuItemPlacement & {
 	items: Items;
 	position?: "start" | "end";
 };
 
-function normalize(slot: MenuSlot | undefined): Slot | undefined {
+function normalize(slot: MenuSlot<never> | undefined): Slot | undefined {
 	if (slot === false) return undefined;
 	if (!slot) return { items: [] };
 	if (Array.isArray(slot)) return { items: slot };
@@ -57,21 +53,15 @@ function normalize(slot: MenuSlot | undefined): Slot | undefined {
 
 function around(slot: Slot, standard: Items, position: "start" | "end") {
 	return (slot.position ?? position) === "start"
-		? [...slot.items, divider, ...standard]
-		: [...standard, divider, ...slot.items];
+		? [...slot.items, separator, ...standard]
+		: [...standard, separator, ...slot.items];
 }
 
 function role(
-	name: string,
-	os: SupportedOS,
-	extra: Partial<ApplicationMenuItemConfig> = {},
-): ApplicationMenuItemConfig {
-	const accelerator = defaultRoleAccelerator(name, os);
-	return {
-		role: name,
-		...(accelerator ? { accelerator } : {}),
-		...extra,
-	} as ApplicationMenuItemConfig;
+	name: MenuRole,
+	extra: { label?: string; accelerator?: string; data?: unknown } = {},
+): MenuItem {
+	return { role: name, ...extra };
 }
 
 /**
@@ -81,16 +71,18 @@ function role(
  * the native menu bar; override that per item or per slot with `macos: { mode }`.
  *
  * ```ts
- * createMenu(Electrobun, standardMenu({ appName: "Notes", file: [newItem] }));
+ * createMenu(electron, standardMenu({ appName: "Notes", file: [newItem] }));
  * ```
  */
-export function standardMenu(options: StandardMenuOptions = {}): MenuTemplate {
-	return ({ os, mode }) => {
+export function standardMenu<W = unknown>(
+	options: StandardMenuOptions<W> = {},
+): MenuTemplate<W> {
+	return ({ os, mode }): Items<W> => {
 		const { appName, version } = options;
 		const named = (label: string) =>
 			appName ? `${label} ${appName}` : undefined;
 		const about = (label = named("About")) =>
-			role("about", os, {
+			role("about", {
 				label,
 				...(appName || version ? { data: { name: appName, version } } : {}),
 			});
@@ -110,14 +102,20 @@ export function standardMenu(options: StandardMenuOptions = {}): MenuTemplate {
 			label: string,
 			slot: Slot | undefined,
 			submenu: Items,
-			extra: Partial<ApplicationMenuItemConfig> = {},
+			extra: { role?: MenuRole } = {},
 		): Items => {
 			if (!slot) return [];
-			const items = tidyDividers(submenu);
+			const items = tidySeparators(submenu);
 			if (!hasItems(items)) return [];
 			const { items: _items, position: _position, ...slotPlacement } = slot;
 			return [
-				{ label, ...placement, ...extra, ...slotPlacement, submenu: items },
+				{
+					label,
+					...placement,
+					...extra,
+					...slotPlacement,
+					submenu: items,
+				} as MenuItem,
 			];
 		};
 
@@ -127,7 +125,7 @@ export function standardMenu(options: StandardMenuOptions = {}): MenuTemplate {
 		const view = normalize(options.view);
 		const window = normalize(options.window);
 		const help = normalize(options.help);
-		const extraMenus = options.menus ?? [];
+		const extraMenus = (options.menus ?? []) as Items;
 
 		if (os === "macos") {
 			return [
@@ -136,20 +134,14 @@ export function standardMenu(options: StandardMenuOptions = {}): MenuTemplate {
 					app,
 					[
 						about(),
-						divider,
+						separator,
 						...(app?.items ?? []),
-						divider,
-						role("hide", os, {
-							label: named("Hide"),
-							accelerator: "CmdOrCtrl+H",
-						}),
-						role("hideOthers", os, { accelerator: "CmdOrCtrl+Alt+H" }),
-						role("showAll", os),
-						divider,
-						role("quit", os, {
-							label: named("Quit"),
-							accelerator: "CmdOrCtrl+Q",
-						}),
+						separator,
+						role("hide", { label: named("Hide") }),
+						role("hideOthers"),
+						role("showAll"),
+						separator,
+						role("quit", { label: named("Quit") }),
 					],
 					{ role: "appMenu" },
 				),
@@ -157,16 +149,7 @@ export function standardMenu(options: StandardMenuOptions = {}): MenuTemplate {
 					"File",
 					file,
 					file
-						? around(
-								file,
-								[
-									role("close", os, {
-										label: "Close Window",
-										accelerator: "CmdOrCtrl+W",
-									}),
-								],
-								"start",
-							)
+						? around(file, [role("close", { label: "Close Window" })], "start")
 						: [],
 				),
 				...menu(
@@ -176,22 +159,19 @@ export function standardMenu(options: StandardMenuOptions = {}): MenuTemplate {
 						? around(
 								edit,
 								[
-									role("undo", os),
-									role("redo", os),
-									divider,
-									role("cut", os),
-									role("copy", os),
-									role("paste", os),
-									role("pasteAndMatchStyle", os),
-									role("delete", os),
-									role("selectAll", os),
-									divider,
+									role("undo"),
+									role("redo"),
+									separator,
+									role("cut"),
+									role("copy"),
+									role("paste"),
+									role("pasteAndMatchStyle"),
+									role("delete"),
+									role("selectAll"),
+									separator,
 									{
 										label: "Speech",
-										submenu: [
-											role("startSpeaking", os),
-											role("stopSpeaking", os),
-										],
+										submenu: [role("startSpeaking"), role("stopSpeaking")],
 									},
 								],
 								"end",
@@ -204,12 +184,7 @@ export function standardMenu(options: StandardMenuOptions = {}): MenuTemplate {
 					view
 						? around(
 								view,
-								[
-									role("toggleFullScreen", os, {
-										label: "Enter Full Screen",
-										accelerator: "Ctrl+Cmd+F",
-									}),
-								],
+								[role("toggleFullScreen", { label: "Enter Full Screen" })],
 								"start",
 							)
 						: [],
@@ -222,27 +197,25 @@ export function standardMenu(options: StandardMenuOptions = {}): MenuTemplate {
 						? around(
 								window,
 								[
-									role("minimize", os, { accelerator: "CmdOrCtrl+M" }),
-									role("zoom", os),
-									divider,
-									role("bringAllToFront", os),
+									role("minimize"),
+									role("zoom"),
+									separator,
+									role("bringAllToFront"),
 								],
 								"end",
 							)
 						: [],
+					{ role: "windowMenu" },
 				),
-				...menu("Help", help, help?.items ?? []),
+				...menu("Help", help, help?.items ?? [], { role: "helpMenu" }),
 			];
 		}
 
 		const quit =
 			os === "win"
-				? role("quit", os, { label: "E&xit", accelerator: "Alt+F4" })
-				: role("quit", os, { label: "&Quit", accelerator: "CmdOrCtrl+Q" });
-		const close = role("close", os, {
-			label: "&Close",
-			accelerator: "CmdOrCtrl+W",
-		});
+				? role("quit", { label: "E&xit", accelerator: "Alt+F4" })
+				: role("quit", { label: "&Quit" });
+		const close = role("close", { label: "&Close" });
 
 		return [
 			...menu(
@@ -251,9 +224,9 @@ export function standardMenu(options: StandardMenuOptions = {}): MenuTemplate {
 				file
 					? [
 							...around(file, [close], "start"),
-							divider,
+							separator,
 							...(app?.items ?? []),
-							divider,
+							separator,
 							quit,
 						]
 					: [],
@@ -265,15 +238,15 @@ export function standardMenu(options: StandardMenuOptions = {}): MenuTemplate {
 					? around(
 							edit,
 							[
-								role("undo", os, { label: "&Undo" }),
-								role("redo", os, { label: "&Redo" }),
-								divider,
-								role("cut", os, { label: "Cu&t" }),
-								role("copy", os, { label: "&Copy" }),
-								role("paste", os, { label: "&Paste" }),
-								role("delete", os, { label: "&Delete" }),
-								divider,
-								role("selectAll", os, { label: "Select &All" }),
+								role("undo", { label: "&Undo" }),
+								role("redo", { label: "&Redo" }),
+								separator,
+								role("cut", { label: "Cu&t" }),
+								role("copy", { label: "&Copy" }),
+								role("paste", { label: "&Paste" }),
+								role("delete", { label: "&Delete" }),
+								separator,
+								role("selectAll", { label: "Select &All" }),
 							],
 							"end",
 						)
@@ -285,12 +258,7 @@ export function standardMenu(options: StandardMenuOptions = {}): MenuTemplate {
 				view
 					? around(
 							view,
-							[
-								role("toggleFullScreen", os, {
-									label: "&Full Screen",
-									accelerator: "F11",
-								}),
-							],
+							[role("toggleFullScreen", { label: "&Full Screen" })],
 							"start",
 						)
 					: [],

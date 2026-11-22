@@ -1,22 +1,22 @@
 import { originOf, placeItems, sourceIndexOf } from "./placement.ts";
-import type { ApplicationMenuItemConfig } from "./types.ts";
+import type { MenuItem } from "./types.ts";
 
-const labels = (items: readonly ApplicationMenuItemConfig[]): unknown[] =>
+const labels = (items: readonly MenuItem[]): unknown[] =>
 	items.map((item) =>
-		"label" in item
-			? item.submenu
+		item.type === "separator"
+			? "-"
+			: item.submenu
 				? [item.label, labels(item.submenu)]
-				: item.label
-			: "-",
+				: item.label,
 	);
 
-const items: ApplicationMenuItemConfig[] = [
+const items: MenuItem[] = [
 	{
 		label: "File",
 		macos: { mode: "both" },
 		submenu: [
 			{ label: "New", action: "new" },
-			{ type: "divider" },
+			{ type: "separator" },
 			{ label: "Print", action: "print", macos: { mode: "webview" } },
 		],
 	},
@@ -47,7 +47,7 @@ describe("placeItems", () => {
 	});
 
 	it("keeps intentionally empty submenus and drops ones emptied by placement", () => {
-		const menu: ApplicationMenuItemConfig[] = [
+		const menu: MenuItem[] = [
 			{ label: "Help", submenu: [] },
 			{
 				label: "Gone",
@@ -66,7 +66,7 @@ describe("placeItems", () => {
 		expect(originOf(debug as object)).toBe(items[1]);
 		expect(reload && originOf(reload)).toBe(
 			"submenu" in (items[1] as object)
-				? (items[1] as { submenu: ApplicationMenuItemConfig[] }).submenu[0]
+				? (items[1] as { submenu: MenuItem[] }).submenu[0]
 				: undefined,
 		);
 		expect(reload && sourceIndexOf(reload, -1)).toBe(0);

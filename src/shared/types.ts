@@ -2,12 +2,17 @@ export type SupportedOS = "macos" | "win" | "linux";
 
 /**
  * Where a menu, or an item in it, is shown: the native menu bar, the
- * `<electrobun-menu>` in the webview, both, or neither.
+ * `<electromenu-bar>` in the webview, both, or neither.
  */
 export type MenuMode = "native" | "webview" | "both" | "none";
 
 export type MenuConfig = { [key in SupportedOS]: { mode: MenuMode } };
 
+/**
+ * Roles shared by Electron and Electrobun, with Electrobun's spelling where
+ * they differ. Electron's `unhide`, `front`, `togglefullscreen`, `window` and
+ * `help` are accepted too.
+ */
 export type MenuRole =
 	| "about"
 	| "quit"
@@ -18,10 +23,15 @@ export type MenuRole =
 	| "zoom"
 	| "close"
 	| "bringAllToFront"
-	| "cycleThroughWindows"
 	| "enterFullScreen"
 	| "exitFullScreen"
 	| "toggleFullScreen"
+	| "reload"
+	| "forceReload"
+	| "toggleDevTools"
+	| "resetZoom"
+	| "zoomIn"
+	| "zoomOut"
 	| "undo"
 	| "redo"
 	| "cut"
@@ -32,9 +42,12 @@ export type MenuRole =
 	| "selectAll"
 	| "startSpeaking"
 	| "stopSpeaking"
-	| "showHelp"
 	/** A top-level submenu that macOS shows as the application (app name) menu. */
 	| "appMenu"
+	/** A submenu that macOS treats as the Window menu, listing open windows. */
+	| "windowMenu"
+	/** A submenu that macOS treats as the Help menu, with its search field. */
+	| "helpMenu"
 	| (string & {});
 
 /**
@@ -44,33 +57,62 @@ export type MenuRole =
  */
 export type MenuItemPlacement = Partial<MenuConfig>;
 
-type MenuItemOptions = MenuItemPlacement & {
-	tooltip?: string;
+export type MenuClickSource = "native" | "webview";
+
+/** Passed to `click` and to the menu's `click` listeners. */
+export type MenuClickEvent<W = unknown> = {
+	/** The item as configured. */
+	item: NormalMenuItem<W>;
+	action?: string;
 	data?: unknown;
-	submenu?: Array<ApplicationMenuItemConfig>;
-	enabled?: boolean;
-	checked?: boolean;
-	hidden?: boolean;
+	/** The window the item was clicked in, or the focused window for native clicks. */
+	window?: W;
+	source: MenuClickSource;
+};
+
+type MenuItemOptions<W> = MenuItemPlacement & {
+	/** `checkbox` and `radio` show a check mark column even while unchecked. */
+	type?: "normal" | "submenu" | "checkbox" | "radio";
+	id?: string;
+	tooltip?: string;
 	accelerator?: string;
+	enabled?: boolean;
+	visible?: boolean;
+	/** Shown as is: clicks don't toggle it, so update it and set the menu again. */
+	checked?: boolean;
+	/** Stays in the main process; clicks report it back. */
+	data?: unknown;
+	submenu?: MenuItem<W>[];
 };
 
 /**
- * Mirrors Electrobun's `ApplicationMenuItemConfig` without importing it, so
- * webview code doesn't have to typecheck Electrobun's main-process SDK.
+ * A menu item. Separators, `type`, `visible` and role names follow Electron;
+ * `action`, `data` and `tooltip` follow Electrobun. Items have either a
+ * `role` or an `action` and `click`.
  */
-export type ApplicationMenuItemConfig =
-	| { type: "divider" | "separator" }
-	| ({ type?: "normal"; label: string; action?: string } & MenuItemOptions)
-	| ({ type?: "normal"; label?: string; role?: MenuRole } & MenuItemOptions);
+export type MenuItem<W = unknown> =
+	| { type: "separator" }
+	| (MenuItemOptions<W> & {
+			label: string;
+			role?: undefined;
+			action?: string;
+			click?(event: MenuClickEvent<W>): void;
+	  })
+	| (MenuItemOptions<W> & {
+			label?: string;
+			role: MenuRole;
+			action?: undefined;
+			click?: undefined;
+	  });
 
-export type NormalMenuItemConfig = Exclude<
-	ApplicationMenuItemConfig,
-	{ type: "divider" | "separator" }
+export type NormalMenuItem<W = unknown> = Exclude<
+	MenuItem<W>,
+	{ type: "separator" }
 >;
 
-/** An item as sent to webviews: `data` stays in the main process. */
+/** An item as sent to webviews: `data` and `click` stay in the main process. */
 export type SerializedMenuItem =
-	| { type: "divider" }
+	| { type: "separator" }
 	| {
 			type: "normal";
 			label: string;
@@ -79,50 +121,9 @@ export type SerializedMenuItem =
 			tooltip?: string;
 			enabled: boolean;
 			checked: boolean;
-			hidden: boolean;
+			visible: boolean;
 			accelerator?: string;
 			/** The native menu handles `accelerator`, so the webview doesn't register it. */
 			nativeAccelerator?: boolean;
 			submenu?: SerializedMenuItem[];
 	  };
-
-export const MENU_STATE_MESSAGE = "electrobun-menu:state";
-export const MENU_READY_MESSAGE = "electrobun-menu:ready";
-export const MENU_SELECT_MESSAGE = "electrobun-menu:select";
-
-export type MenuStatePayload = {
-	version: number;
-	os: SupportedOS;
-	mode: MenuMode;
-	items: SerializedMenuItem[];
-};
-
-export type MenuSelectPayload = {
-	version: number;
-	path: number[];
-	windowId?: number;
-	webviewId?: number;
-};
-
-/**
- * The subset of an Electrobun RPC instance (from `BrowserView.defineRPC` or
- * `Electroview.defineRPC`) used to sync the menu. Menu messages are sent
- * outside your schema, so any RPC instance is accepted.
- */
-export interface MenuRPC {
-	send: (...args: never[]) => unknown;
-	addMessageListener: (...args: never[]) => unknown;
-	removeMessageListener: (...args: never[]) => unknown;
-}
-
-export type UntypedRPC = {
-	send(message: string, payload?: unknown): unknown;
-	addMessageListener(
-		message: string,
-		listener: (payload: unknown) => void,
-	): void;
-	removeMessageListener(
-		message: string,
-		listener: (payload: unknown) => void,
-	): void;
-};

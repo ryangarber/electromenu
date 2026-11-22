@@ -8,34 +8,40 @@ import {
 import { isMenuMode, resolveMenuMode } from "../shared/mode.ts";
 import { originOf, placeItems, sourceIndexOf } from "../shared/placement.ts";
 import {
+	isMenuChannel,
+	MENU_CHANNEL_GLOBAL,
+	MENU_READY_MESSAGE,
+	MENU_SELECT_MESSAGE,
+	MENU_STATE_MESSAGE,
+	type MenuChannel,
+	type MenuSelectPayload,
+	type MenuStatePayload,
+} from "../shared/protocol.ts";
+import {
+	canonicalRole,
 	defaultRoleAccelerator,
-	isDivider,
+	editRoles,
+	isSeparator,
 	parseMnemonic,
 	roleLabel,
 	webviewRoles,
 } from "../shared/roles.ts";
-import {
-	type ApplicationMenuItemConfig,
-	MENU_READY_MESSAGE,
-	MENU_SELECT_MESSAGE,
-	MENU_STATE_MESSAGE,
-	type MenuConfig,
-	type MenuMode,
-	type MenuRole,
-	type MenuRPC,
-	type MenuSelectPayload,
-	type MenuStatePayload,
-	type SerializedMenuItem,
-	type SupportedOS,
-	type UntypedRPC,
+import type {
+	MenuConfig,
+	MenuItem,
+	MenuMode,
+	MenuRole,
+	NormalMenuItem,
+	SerializedMenuItem,
+	SupportedOS,
 } from "../shared/types.ts";
 import { baseStyles, defaultStyles } from "./styles.ts";
 
 export type MenuSelectSource = "pointer" | "keyboard" | "accelerator";
 
 export type MenuSelectDetail = {
-	/** The item as configured, or as serialized by the main process when using `rpc`. */
-	item: ApplicationMenuItemConfig | SerializedMenuItem;
+	/** The item as configured, or as serialized by the main process when connected to it. */
+	item: MenuItem | SerializedMenuItem;
 	/** Indices from the top-level menu down to the item. */
 	path: number[];
 	action?: string;
@@ -48,8 +54,8 @@ export type MenuOpenEvent = CustomEvent<{ index: number }>;
 export type MenuCloseEvent = CustomEvent<null>;
 export type MenuModeChangeEvent = CustomEvent<{ mode: MenuMode }>;
 
-export interface ElectrobunMenuElementEventMap extends HTMLElementEventMap {
-	/** Cancelable. Fired before the item's role runs or its click is sent to the main process. */
+export interface ElectromenuElementEventMap extends HTMLElementEventMap {
+	/** Cancelable. Fired before the item's role or `click` runs, or it's sent to the main process. */
 	menuselect: MenuSelectEvent;
 	menuopen: MenuOpenEvent;
 	menuclose: MenuCloseEvent;
@@ -69,7 +75,7 @@ type ViewItem =
 			index: number;
 			/** Path to the item in the configured items, before filtering. */
 			sourcePath: number[];
-			source: ApplicationMenuItemConfig | SerializedMenuItem;
+			source: MenuItem | SerializedMenuItem;
 			text: string;
 			mnemonicIndex: number;
 			action?: string;
@@ -77,7 +83,7 @@ type ViewItem =
 			tooltip?: string;
 			enabled: boolean;
 			checked: boolean;
-			hidden: boolean;
+			visible: boolean;
 			accelerator?: Accelerator;
 			acceleratorText?: string;
 			submenu?: ViewItem[];
@@ -94,12 +100,6 @@ type Level = {
 	anchor: number;
 };
 
-type ElectrobunGlobals = {
-	__electrobunPlatform?: string;
-	__electrobunWindowId?: number;
-	__electrobunWebviewId?: number;
-};
-
 const SUBMENU_DELAY = 150;
 
 const HTMLElementBase = (
@@ -107,14 +107,6 @@ const HTMLElementBase = (
 ) as typeof HTMLElement;
 
 function detectOS(): SupportedOS {
-	switch ((globalThis as ElectrobunGlobals).__electrobunPlatform) {
-		case "macos":
-			return "macos";
-		case "windows":
-			return "win";
-		case "linux":
-			return "linux";
-	}
 	const nav = globalThis.navigator as
 		| (Navigator & { userAgentData?: { platform?: string } })
 		| undefined;
@@ -141,7 +133,7 @@ function setPart(el: Element, token: string, on: boolean) {
 }
 
 function isSelectable(item: ViewItem | undefined): item is ItemView {
-	return item?.kind === "item" && item.enabled && !item.hidden;
+	return item?.kind === "item" && item.enabled && item.visible;
 }
 
 function pasteText() {
@@ -186,7 +178,7 @@ function isMenuState(value: unknown): value is MenuStatePayload {
 }
 
 /**
- * `<electrobun-menu>`: a menu bar rendered in the webview with the items
+ * `<electromenu-bar>`: a menu bar rendered in the webview with the items
  * placed there (by the menu's mode, `"webview"` or `"both"`, or by an item's
  * own per-OS mode), and hidden with an `empty` attribute when there are none.
  *
@@ -208,8 +200,8 @@ function isMenuState(value: unknown): value is MenuStatePayload {
  * @csspart separator - A divider.
  */
 // biome-ignore lint/suspicious/noUnsafeDeclarationMerging: the interface only adds typed event listener overloads
-export class ElectrobunMenuElement extends HTMLElementBase {
-	static readonly tagName = "electrobun-menu";
+export class ElectromenuBarElement extends HTMLElementBase {
+	static readonly tagName = "electromenu-bar";
 	static readonly observedAttributes = ["mode", "os", "unstyled", "autohide"];
 
 	/**
@@ -219,7 +211,7 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 	 * viewport (`100vh`, `100dvh`, `innerHeight`, fixed panels) subtracts it
 	 * or offsets by it, as it would `env(safe-area-inset-top)`.
 	 */
-	static readonly heightProperty = "--electrobun-menu-height";
+	static readonly heightProperty = "--electromenu-bar-height";
 
 	/** Handlers for roles selected in this webview, checked before the built-in ones. */
 	roleHandlers: Partial<Record<MenuRole, WebviewRoleHandler>> = {};
@@ -228,9 +220,12 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 	#bar: HTMLElement;
 	#themeStyle: HTMLStyleElement;
 	#extraStyle: HTMLStyleElement;
-	#items: ApplicationMenuItemConfig[] = [];
+	#items: MenuItem[] = [];
 	#config: Partial<MenuConfig> | undefined;
-	#rpc: MenuRPC | undefined;
+	#channel: MenuChannel | undefined;
+	/** The channel listened to: `channel`, or the global one when it isn't set. */
+	#connected: MenuChannel | undefined;
+	#unsubscribe: (() => void) | undefined;
 	#remote: MenuStatePayload | undefined;
 	#resolvedMode: MenuMode | undefined;
 	#tree: ViewItem[] = [];
@@ -263,16 +258,16 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 		this.#highlights = [-1];
 	}
 
-	/** Menu items, used when no `rpc` is set. */
-	get items(): ApplicationMenuItemConfig[] {
+	/** Menu items, used until the main process sends its own. */
+	get items(): MenuItem[] {
 		return this.#items;
 	}
-	set items(items: ApplicationMenuItemConfig[]) {
+	set items(items: MenuItem[]) {
 		this.#items = items ?? [];
 		this.#update();
 	}
 
-	/** Per-OS modes, resolved like `createMenu` when no `mode` or `rpc` is set. */
+	/** Per-OS modes, resolved like `createMenu` when no `mode` is set and the main process hasn't sent one. */
 	get config(): Partial<MenuConfig> | undefined {
 		return this.#config;
 	}
@@ -281,7 +276,7 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 		this.#update();
 	}
 
-	/** Forces a mode, unless `rpc` is set; the main process decides then. */
+	/** Forces a mode, unless the main process has sent its own. */
 	get mode(): MenuMode | null {
 		const mode = this.getAttribute("mode");
 		return isMenuMode(mode) ? mode : null;
@@ -292,7 +287,7 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 	}
 
 	get os(): SupportedOS {
-		if (this.#rpc && this.#remote) return this.#remote.os;
+		if (this.#remote) return this.#remote.os;
 		const os = this.getAttribute("os");
 		return os === "macos" || os === "win" || os === "linux" ? os : detectOS();
 	}
@@ -302,24 +297,22 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 	}
 
 	/**
-	 * An RPC instance from `Electroview.defineRPC`. The menu's items and mode
-	 * then come from `createMenu(...).attach(window)` in the main process, and
-	 * clicks are forwarded to its `application-menu-clicked` handlers.
+	 * The link to the main process, like `electrobunChannel(rpc)` from
+	 * `electromenu/electrobun/webview`. Without one, the channel Electron's
+	 * preload exposes is used. The menu's items and mode then come from
+	 * `createMenu(...).attach(window)` in the main process, and clicks run there.
 	 */
-	get rpc(): MenuRPC | undefined {
-		return this.#rpc;
+	get channel(): MenuChannel | undefined {
+		return this.#channel;
 	}
-	set rpc(rpc: MenuRPC | undefined) {
-		if (rpc === this.#rpc) return;
-		this.#unsubscribe();
-		this.#rpc = rpc;
-		this.#remote = undefined;
+	set channel(channel: MenuChannel | undefined) {
+		if (channel === this.#channel) return;
+		this.#channel = channel;
 		if (this.isConnected) this.#subscribe();
-		this.#update();
 	}
 
 	get resolvedMode(): MenuMode {
-		if (this.#rpc) return this.#remote?.mode ?? "none";
+		if (this.#remote) return this.#remote.mode;
 		return this.mode ?? resolveMenuMode(this.os, this.#config);
 	}
 
@@ -370,7 +363,7 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 
 	disconnectedCallback() {
 		this.close();
-		this.#unsubscribe();
+		this.#disconnect();
 		this.#listen(false);
 		this.#resizeObserver?.disconnect();
 		this.#publishHeight();
@@ -415,7 +408,7 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 
 	#emit<K extends "menuopen" | "menuclose" | "menumodechange">(
 		type: K,
-		detail: ElectrobunMenuElementEventMap[K]["detail"],
+		detail: ElectromenuElementEventMap[K]["detail"],
 	) {
 		this.dispatchEvent(
 			new CustomEvent(type, { detail, bubbles: true, composed: true }),
@@ -423,21 +416,32 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 	}
 
 	#subscribe() {
-		const rpc = this.#rpc as UntypedRPC | undefined;
-		if (!rpc) return;
-		rpc.addMessageListener(MENU_STATE_MESSAGE, this.#onState);
-		try {
-			Promise.resolve(rpc.send(MENU_READY_MESSAGE, {})).catch(() => {});
-		} catch (error) {
-			console.error("electrobun-menu: failed to request menu state", error);
-		}
+		const global = (globalThis as Record<string, unknown>)[MENU_CHANNEL_GLOBAL];
+		const channel =
+			this.#channel ?? (isMenuChannel(global) ? global : undefined);
+		if (channel === this.#connected) return;
+		this.#disconnect();
+		if (!channel) return;
+		this.#connected = channel;
+		this.#unsubscribe = channel.on(MENU_STATE_MESSAGE, this.#onState);
+		this.#send(MENU_READY_MESSAGE, {});
 	}
 
-	#unsubscribe() {
-		(this.#rpc as UntypedRPC | undefined)?.removeMessageListener(
-			MENU_STATE_MESSAGE,
-			this.#onState,
-		);
+	#disconnect() {
+		this.#unsubscribe?.();
+		this.#unsubscribe = undefined;
+		this.#connected = undefined;
+		if (!this.#remote) return;
+		this.#remote = undefined;
+		this.#update();
+	}
+
+	#send(message: string, payload: unknown) {
+		try {
+			Promise.resolve(this.#connected?.send(message, payload)).catch(() => {});
+		} catch (error) {
+			console.error(`electromenu: failed to send ${message}`, error);
+		}
 	}
 
 	#onState = (payload: unknown) => {
@@ -455,7 +459,7 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 		this.#build();
 		this.#renderBar();
 		const empty = !this.#tree.some(
-			(item) => item.kind === "item" && !item.hidden,
+			(item) => item.kind === "item" && item.visible,
 		);
 		this.toggleAttribute("empty", empty);
 		this.#listen(this.isConnected && !empty);
@@ -465,53 +469,56 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 
 	#build() {
 		const os = this.os;
-		const source: (ApplicationMenuItemConfig | SerializedMenuItem)[] = this.#rpc
-			? (this.#remote?.items ?? [])
+		const source: (MenuItem | SerializedMenuItem)[] = this.#remote
+			? this.#remote.items
 			: placeItems(this.#items, os, "webview", this.resolvedMode);
 		const accelerators: RegisteredAccelerator[] = [];
 
 		const build = (
-			items: (ApplicationMenuItemConfig | SerializedMenuItem)[],
+			items: (MenuItem | SerializedMenuItem)[],
 			path: number[],
 			sourcePath: number[],
 			enabled: boolean,
 		): ViewItem[] =>
 			items.map((item, index): ViewItem => {
-				if (isDivider(item)) return { kind: "divider" };
+				if (isSeparator(item)) return { kind: "divider" };
 				const itemSourcePath = [...sourcePath, sourceIndexOf(item, index)];
-				const role = "role" in item && item.role ? item.role : undefined;
-				const action =
-					"action" in item && item.action ? item.action : undefined;
+				const role =
+					item.role && !item.submenu ? canonicalRole(item.role) : undefined;
+				const action = item.action || undefined;
 				const { text, mnemonicIndex } = parseMnemonic(
 					item.label || (role ? roleLabel(role) : ""),
 				);
-				const explicit = item.accelerator
-					? parseAccelerator(item.accelerator)
-					: undefined;
 				const fallbackText = role
 					? defaultRoleAccelerator(role, os)
 					: undefined;
-				const fallback = fallbackText
-					? parseAccelerator(fallbackText)
+				const acceleratorText = item.accelerator || fallbackText;
+				const accelerator = acceleratorText
+					? parseAccelerator(acceleratorText)
 					: undefined;
-				const accelerator = explicit ?? fallback;
 				const itemEnabled = enabled && item.enabled !== false;
 				const itemPath = [...path, index];
 				// Default edit shortcuts are left to the browser, which already
 				// handles them, even when they're also given explicitly.
 				const browserHandled =
-					fallback !== undefined &&
-					explicit !== undefined &&
-					formatAccelerator(explicit, os) === formatAccelerator(fallback, os);
+					role !== undefined &&
+					editRoles.has(role) &&
+					fallbackText !== undefined &&
+					accelerator !== undefined &&
+					formatAccelerator(accelerator, os) ===
+						formatAccelerator(
+							parseAccelerator(fallbackText) ?? accelerator,
+							os,
+						);
 				if (
-					explicit &&
+					accelerator &&
 					itemEnabled &&
 					!item.submenu &&
 					!browserHandled &&
 					!("nativeAccelerator" in item && item.nativeAccelerator) &&
-					!isSystemAccelerator(explicit, os)
+					!isSystemAccelerator(accelerator, os)
 				) {
-					accelerators.push({ accelerator: explicit, path: itemPath });
+					accelerators.push({ accelerator, path: itemPath });
 				}
 				return {
 					kind: "item",
@@ -525,7 +532,7 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 					tooltip: item.tooltip,
 					enabled: item.enabled !== false,
 					checked: Boolean(item.checked),
-					hidden: Boolean(item.hidden),
+					visible: item.visible !== false,
 					accelerator,
 					acceleratorText: accelerator
 						? formatAccelerator(accelerator, os)
@@ -562,7 +569,7 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 	#renderBar() {
 		const children: HTMLElement[] = [];
 		for (const item of this.#tree) {
-			if (item.kind !== "item" || item.hidden) continue;
+			if (item.kind !== "item" || !item.visible) continue;
 			const el = document.createElement("div");
 			el.setAttribute("part", item.enabled ? "bar-item" : "bar-item disabled");
 			el.setAttribute("role", "menuitem");
@@ -592,7 +599,7 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 				menu.append(separator);
 				continue;
 			}
-			if (item.hidden) continue;
+			if (!item.visible) continue;
 			const el = document.createElement("div");
 			const parts = ["item"];
 			if (!item.enabled) parts.push("disabled");
@@ -655,11 +662,11 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 		}
 	}
 
-	/** Sets {@link ElectrobunMenuElement.heightProperty}, or clears it once disconnected. */
+	/** Sets {@link ElectromenuBarElement.heightProperty}, or clears it once disconnected. */
 	#publishHeight() {
 		const style = this.ownerDocument?.documentElement?.style;
 		if (!style) return;
-		const name = ElectrobunMenuElement.heightProperty;
+		const name = ElectromenuBarElement.heightProperty;
 		if (!this.isConnected) {
 			if (this.#publishedHeight !== undefined) style.removeProperty(name);
 			this.#publishedHeight = undefined;
@@ -1100,29 +1107,36 @@ export class ElectrobunMenuElement extends HTMLElementBase {
 			}
 		}
 
-		const rpc = this.#rpc as UntypedRPC | undefined;
-		if (!rpc || !this.#remote) return;
-		const globals = globalThis as ElectrobunGlobals;
-		const payload: MenuSelectPayload = {
-			version: this.#remote.version,
-			path,
-			windowId: globals.__electrobunWindowId,
-			webviewId: globals.__electrobunWebviewId,
-		};
-		try {
-			Promise.resolve(rpc.send(MENU_SELECT_MESSAGE, payload)).catch(() => {});
-		} catch (error) {
-			console.error("electrobun-menu: failed to send menu selection", error);
+		if (this.#remote) {
+			const payload: MenuSelectPayload = {
+				version: this.#remote.version,
+				path,
+			};
+			this.#send(MENU_SELECT_MESSAGE, payload);
+			return;
+		}
+		const item = view.source as NormalMenuItem;
+		if (!view.role && typeof item.click === "function") {
+			try {
+				item.click({
+					item,
+					action: view.action,
+					data: item.data,
+					source: "webview",
+				});
+			} catch (error) {
+				console.error("electromenu: error in click handler", error);
+			}
 		}
 	}
 }
 
-export interface ElectrobunMenuElement {
-	addEventListener<K extends keyof ElectrobunMenuElementEventMap>(
+export interface ElectromenuBarElement {
+	addEventListener<K extends keyof ElectromenuElementEventMap>(
 		type: K,
 		listener: (
-			this: ElectrobunMenuElement,
-			event: ElectrobunMenuElementEventMap[K],
+			this: ElectromenuBarElement,
+			event: ElectromenuElementEventMap[K],
 		) => unknown,
 		options?: boolean | AddEventListenerOptions,
 	): void;
@@ -1131,11 +1145,11 @@ export interface ElectrobunMenuElement {
 		listener: EventListenerOrEventListenerObject,
 		options?: boolean | AddEventListenerOptions,
 	): void;
-	removeEventListener<K extends keyof ElectrobunMenuElementEventMap>(
+	removeEventListener<K extends keyof ElectromenuElementEventMap>(
 		type: K,
 		listener: (
-			this: ElectrobunMenuElement,
-			event: ElectrobunMenuElementEventMap[K],
+			this: ElectromenuBarElement,
+			event: ElectromenuElementEventMap[K],
 		) => unknown,
 		options?: boolean | EventListenerOptions,
 	): void;

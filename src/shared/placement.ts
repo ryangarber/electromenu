@@ -1,21 +1,18 @@
-import { hasItems, isDivider, tidyDividers } from "./roles.ts";
+import { hasItems, isSeparator, tidySeparators } from "./roles.ts";
 import type {
-	ApplicationMenuItemConfig,
+	MenuItem,
 	MenuMode,
-	NormalMenuItemConfig,
+	NormalMenuItem,
 	SupportedOS,
 } from "./types.ts";
 
 /** Copies made for one surface, mapped back to the item they came from. */
-const origins = new WeakMap<
-	object,
-	{ item: NormalMenuItemConfig; index: number }
->();
+const origins = new WeakMap<object, { item: NormalMenuItem; index: number }>();
 
 /** Copies an item, remembering the original and its index in its menu. */
-export function copyItem<T extends NormalMenuItemConfig>(
+export function copyItem<T extends NormalMenuItem>(
 	item: T,
-	changes: Partial<NormalMenuItemConfig> = {},
+	changes: Partial<NormalMenuItem> = {},
 	index?: number,
 ): T {
 	const result = { ...item, ...changes } as T;
@@ -28,9 +25,7 @@ export function copyItem<T extends NormalMenuItemConfig>(
 }
 
 /** The item a copy was made from, or the item itself. */
-export function originOf<T extends ApplicationMenuItemConfig | object>(
-	item: T,
-): T {
+export function originOf<T extends MenuItem | object>(item: T): T {
 	return (origins.get(item)?.item as T | undefined) ?? item;
 }
 
@@ -40,12 +35,8 @@ export function sourceIndexOf(item: object, fallback: number): number {
 	return index === -1 ? fallback : index;
 }
 
-function itemMode(
-	item: ApplicationMenuItemConfig,
-	os: SupportedOS,
-	inherited: MenuMode,
-): MenuMode {
-	return isDivider(item) ? inherited : (item[os]?.mode ?? inherited);
+function itemMode(item: MenuItem, os: SupportedOS, inherited: MenuMode) {
+	return isSeparator(item) ? inherited : (item[os]?.mode ?? inherited);
 }
 
 function shownIn(mode: MenuMode, surface: "native" | "webview"): boolean {
@@ -56,15 +47,15 @@ function shownIn(mode: MenuMode, surface: "native" | "webview"): boolean {
  * The items shown in the native menu or the webview menu on an OS. `mode` is
  * the menu's mode there, which items inherit unless they override it.
  */
-export function placeItems(
-	items: readonly ApplicationMenuItemConfig[],
+export function placeItems<T extends MenuItem>(
+	items: readonly T[],
 	os: SupportedOS,
 	surface: "native" | "webview",
 	mode: MenuMode,
-): ApplicationMenuItemConfig[] {
-	const result: ApplicationMenuItemConfig[] = [];
+): T[] {
+	const result: T[] = [];
 	items.forEach((item, index) => {
-		if (isDivider(item)) {
+		if (isSeparator(item)) {
 			result.push(item);
 			return;
 		}
@@ -73,10 +64,10 @@ export function placeItems(
 			const submenu = placeItems(item.submenu, os, surface, resolved);
 			const empty = !hasItems(item.submenu) && shownIn(resolved, surface);
 			if (hasItems(submenu) || empty)
-				result.push(copyItem(item, { submenu }, index));
+				result.push(copyItem(item as NormalMenuItem, { submenu }, index) as T);
 		} else if (shownIn(resolved, surface)) {
-			result.push(copyItem(item, {}, index));
+			result.push(copyItem(item as NormalMenuItem, {}, index) as T);
 		}
 	});
-	return tidyDividers(result);
+	return tidySeparators(result);
 }

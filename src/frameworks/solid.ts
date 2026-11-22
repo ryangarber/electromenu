@@ -1,21 +1,28 @@
-import type { JSX } from "solid-js";
-import type { ElectrobunMenuElement } from "../menu/element.ts";
-import type { ElectrobunMenuEvents, ElectrobunMenuProps } from "./props.ts";
+import type { JSX } from "@solidjs/web";
+import type { ElectromenuBarElement } from "../webview/element.ts";
+import type {
+	ElectromenuBarEvents,
+	ElectromenuBarProps,
+} from "../webview/props.ts";
 
-export type { ElectrobunMenuEvents, ElectrobunMenuProps } from "./props.ts";
+type SolidEventProps<T> = {
+	[K in keyof ElectromenuBarEvents as `on${Capitalize<K>}`]?: (
+		event: JSX.EventHandlerUnion<T, ElectromenuBarEvents[K]>,
+	) => void;
+};
 
 /** Solid assigns props on custom elements as properties; use `on:menuselect` for events. */
-export type ElectrobunMenuSolidProps = Omit<
-	JSX.HTMLAttributes<ElectrobunMenuElement>,
-	keyof ElectrobunMenuProps
+export type ElectromenuBarPropsSolid = Omit<
+	JSX.HTMLAttributes<ElectromenuBarElement>,
+	keyof ElectromenuBarProps
 > &
-	ElectrobunMenuProps;
+	ElectromenuBarProps;
 
-declare module "solid-js" {
+declare module "@solidjs/web" {
 	namespace JSX {
 		interface IntrinsicElements {
-			"electrobun-menu": ElectrobunMenuSolidProps;
+			"electromenu-bar": ElectromenuBarPropsSolid;
 		}
-		interface CustomEvents extends ElectrobunMenuEvents {}
+		interface EventHandlersElement<T> extends SolidEventProps<T> {}
 	}
 }

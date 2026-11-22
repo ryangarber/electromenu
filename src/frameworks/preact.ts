@@ -1,24 +1,21 @@
 import type { HTMLAttributes } from "preact";
-import type { ElectrobunMenuElement } from "../menu/element.ts";
-import type { ElectrobunMenuEventProps, ElectrobunMenuProps } from "./props.ts";
+import type { ElectromenuBarElement } from "../webview/element.ts";
+import type {
+	ElectromenuBarEventProps,
+	ElectromenuBarProps,
+} from "../webview/props.ts";
 
-export type {
-	ElectrobunMenuEventProps,
-	ElectrobunMenuEvents,
-	ElectrobunMenuProps,
-} from "./props.ts";
-
-export type ElectrobunMenuPreactProps = Omit<
-	HTMLAttributes<ElectrobunMenuElement>,
-	keyof ElectrobunMenuProps
+export type ElectromenuBarPropsPreact = Omit<
+	HTMLAttributes<ElectromenuBarElement>,
+	keyof ElectromenuBarProps
 > &
-	ElectrobunMenuProps &
-	ElectrobunMenuEventProps;
+	ElectromenuBarProps &
+	ElectromenuBarEventProps;
 
 declare module "preact" {
 	namespace JSX {
 		interface IntrinsicElements {
-			"electrobun-menu": ElectrobunMenuPreactProps;
+			"electromenu-bar": ElectromenuBarPropsPreact;
 		}
 	}
 }
