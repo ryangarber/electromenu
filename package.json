@@ -68,6 +68,7 @@
 	"scripts": {
 		"lint": "pnpm -r lint && biome check --write .",
 		"typecheck": "pnpm -r typecheck && tsc --noEmit",
+		"prepare": "pnpm -r electrobun prepare",
 		"build": "pnpm -r build && tsdown",
 		"test": "pnpm -r test && pnpm vitest run"
 	},
