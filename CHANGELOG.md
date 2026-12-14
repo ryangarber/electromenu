@@ -1,3 +1,13 @@
+## v0.2.0 (2026-12-14)
+
+### Breaking Changes
+
+- electron support ([aad9d8a](https://github.com/ryangarber/electromenu/commit/aad9d8aa56468baf31b66aca87761214eaa7fc5f))
+
+### Other
+
+- prepare before build ([611a1e0](https://github.com/ryangarber/electromenu/commit/611a1e03f6a1c79477b253848f54854f06ebf37c))
+
 ## v0.1.2 (2026-11-11)
 
 ### Features

@@ -1,7 +1,7 @@
 {
 	"name": "electromenu",
 	"type": "module",
-	"version": "0.1.2",
+	"version": "0.2.0",
 	"description": "Application menus for Electron and Electrobun, shown natively or in the webview, from one definition.",
 	"keywords": [
 		"electron",
